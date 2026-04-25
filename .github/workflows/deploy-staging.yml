@@ -1,0 +1,67 @@
+name: Deploy Bot to Staging VPS
+
+on:
+  push:
+    branches:
+      - develop
+  workflow_dispatch:
+
+jobs:
+  test-and-deploy-staging:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run tests
+        run: pytest -q
+
+      - name: Deploy to staging via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.STAGING_VPS_HOST }}
+          username: ${{ secrets.STAGING_VPS_USER }}
+          key: ${{ secrets.STAGING_VPS_SSH_KEY }}
+          port: ${{ secrets.STAGING_VPS_PORT }}
+          script: |
+            set -e
+            cd /opt/club-vinodelov-staging
+            git pull --ff-only origin develop
+            docker compose down
+            docker compose up -d --build
+
+      - name: Smoke-check on staging VPS
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.STAGING_VPS_HOST }}
+          username: ${{ secrets.STAGING_VPS_USER }}
+          key: ${{ secrets.STAGING_VPS_SSH_KEY }}
+          port: ${{ secrets.STAGING_VPS_PORT }}
+          script: |
+            set -e
+            cd /opt/club-vinodelov-staging
+            docker compose ps
+            BOT_CONTAINER_ID="$(docker compose ps -q bot)"
+            [ -n "$BOT_CONTAINER_ID" ]
+            docker inspect --format='{{.State.Health.Status}}' "$BOT_CONTAINER_ID" | grep -E 'healthy|starting'
+            docker compose exec -T bot python - <<'PY'
+            import os
+            import psycopg
+            dsn = os.environ["DATABASE_URL"].replace("+asyncpg", "")
+            conn = psycopg.connect(dsn)
+            row = conn.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
+            conn.close()
+            if not row:
+                raise SystemExit("alembic_version is empty")
+            print("Migration version:", row[0])
+            PY

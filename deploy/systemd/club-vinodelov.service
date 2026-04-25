@@ -1,0 +1,15 @@
+[Unit]
+Description=Club Vinodelov Telegram Bot
+After=network.target
+
+[Service]
+Type=simple
+User=deploy
+WorkingDirectory=/opt/club-vinodelov
+EnvironmentFile=/opt/club-vinodelov/.env
+ExecStart=/opt/club-vinodelov/.venv/bin/python /opt/club-vinodelov/main.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
